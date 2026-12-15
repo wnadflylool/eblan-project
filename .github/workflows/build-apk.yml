@@ -1,1 +1,61 @@
+name: Build Eblan Project APK
 
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract source archive (if repository stores a ZIP)
+        shell: bash
+        run: |
+          mkdir -p project
+          ARCHIVE="$(find . -maxdepth 1 -type f -name 'Eblan-Project-android-source*.zip' -print | sort | tail -n 1)"
+          if [ -n "$ARCHIVE" ]; then
+            echo "Extracting $ARCHIVE"
+            unzip -q "$ARCHIVE" -d project
+          else
+            echo "No source ZIP found; checking repository files directly."
+          fi
+
+      - name: Find Android project
+        id: project
+        shell: bash
+        run: |
+          SETTINGS_FILE="$(find . -type f -name settings.gradle.kts -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "settings.gradle.kts was not found. Make sure the Android source ZIP is in the repository root."
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project root: $PROJECT_DIR"
+
+      - name: Build APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eblan-Project-v0.2.1
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          
