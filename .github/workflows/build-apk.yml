@@ -44,11 +44,28 @@ jobs:
           cd "$ROOT"
 
           if [ -f app/build.gradle.kts ]; then
-            sed -i 's/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g' app/build.gradle.kts
-          fi
+            cat >> app/build.gradle.kts <<'EOF'
 
-          if [ -f app/build.gradle ]; then
-            sed -i 's/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g' app/build.gradle
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          EOF
+          elif [ -f app/build.gradle ]; then
+            cat >> app/build.gradle <<'EOF'
+
+          android {
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+          else
+            echo "App Gradle build file not found"
+            exit 1
           fi
 
           gradle :app:assembleDebug --no-daemon
@@ -67,5 +84,4 @@ jobs:
         with:
           name: Eblan-Project-APK
           path: Eblan-Project.apk
-          
           
