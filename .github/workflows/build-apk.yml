@@ -45,6 +45,9 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
+          echo "Android SDK found:"
+          ls -la "$SDK"
+
       - name: Extract and locate Android project
         shell: bash
         run: |
@@ -69,7 +72,7 @@ jobs:
               DEST="$WORK_DIR/archive-$INDEX"
               mkdir -p "$DEST"
 
-              echo "Extracting $ZIP"
+              echo "Extracting: $ZIP"
               unzip -q "$ZIP" -d "$DEST" || continue
 
               FOUND="$(find "$DEST" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit || true)"
@@ -82,7 +85,6 @@ jobs:
 
           if [ -z "$FOUND" ]; then
             echo "::error::Android project settings file not found."
-            echo "The repository must contain Android source files."
             find . -maxdepth 5 -type f | head -300
             exit 1
           fi
@@ -90,12 +92,22 @@ jobs:
           PROJECT_DIR="$(dirname "$FOUND")"
 
           if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "::error::app/build.gradle(.kts) not found."
+            echo "::error::App module build file not found."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found project: $PROJECT_DIR"
+          echo "Android project: $PROJECT_DIR"
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Build APK
         shell: bash
@@ -103,8 +115,23 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
 
-          gradle --version
-          gradle --no-daemon :app:assembleDebug
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3"
+
+            if gradle --no-daemon --max-workers=1 :app:assembleDebug; then
+              echo "Build successful!"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              WAIT=$((attempt * 30))
+              echo "Waiting ${WAIT} seconds before retry..."
+              sleep "$WAIT"
+            fi
+          done
+
+          echo "::error::Build failed after 3 attempts."
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
