@@ -24,6 +24,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
       - name: Locate Android SDK
         shell: bash
         run: |
@@ -32,16 +37,13 @@ jobs:
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
           if [ ! -d "$SDK" ]; then
-            echo "::error::Android SDK directory not found: $SDK"
+            echo "::error::Android SDK not found: $SDK"
             exit 1
           fi
 
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-
-          echo "Android SDK found:"
-          ls -la "$SDK"
 
       - name: Extract and locate Android project
         shell: bash
@@ -51,35 +53,41 @@ jobs:
           WORK_DIR="$RUNNER_TEMP/project-eblan-source"
           mkdir -p "$WORK_DIR"
 
-          SOURCE_ZIP="$(find . -maxdepth 4 -type f -iname '*source*.zip' -print -quit || true)"
+          FOUND=""
 
-          if [ -z "$SOURCE_ZIP" ]; then
-            SOURCE_ZIP="$(find . -maxdepth 4 -type f -iname '*.zip' -print -quit || true)"
+          SETTINGS="$(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit || true)"
+
+          if [ -n "$SETTINGS" ]; then
+            FOUND="$SETTINGS"
           fi
 
-          if [ -n "$SOURCE_ZIP" ]; then
-            echo "Extracting: $SOURCE_ZIP"
-            unzip -q "$SOURCE_ZIP" -d "$WORK_DIR"
-          else
-            echo "No ZIP found. Using repository files."
-            cp -R . "$WORK_DIR/repository"
+          if [ -z "$FOUND" ]; then
+            INDEX=0
+
+            while IFS= read -r ZIP; do
+              INDEX=$((INDEX + 1))
+              DEST="$WORK_DIR/archive-$INDEX"
+              mkdir -p "$DEST"
+
+              echo "Extracting $ZIP"
+              unzip -q "$ZIP" -d "$DEST" || continue
+
+              FOUND="$(find "$DEST" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit || true)"
+
+              if [ -n "$FOUND" ]; then
+                break
+              fi
+            done < <(find . -maxdepth 5 -type f -iname '*.zip')
           fi
 
-          SETTINGS_FILE="$(find "$WORK_DIR" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit || true)"
-
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "::error::settings.gradle(.kts) not found."
-            echo "The archive must contain Android project source."
-            find "$WORK_DIR" -maxdepth 5 -type f | head -300
+          if [ -z "$FOUND" ]; then
+            echo "::error::Android project settings file not found."
+            echo "The repository must contain Android source files."
+            find . -maxdepth 5 -type f | head -300
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-
-          if [ ! -f "$PROJECT_DIR/gradlew" ]; then
-            echo "::error::gradlew not found."
-            exit 1
-          fi
+          PROJECT_DIR="$(dirname "$FOUND")"
 
           if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
             echo "::error::app/build.gradle(.kts) not found."
@@ -87,16 +95,16 @@ jobs:
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project located: $PROJECT_DIR"
+          echo "Found project: $PROJECT_DIR"
 
       - name: Build APK
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-          chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug
+
+          gradle --version
+          gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
